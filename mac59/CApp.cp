@@ -23,6 +23,23 @@
 #include <Balloons.h>
 #include <CDialog.h>
 #include <TCLForceReferences.h>
+#include <AppleEvents.h>
+#include <AERegistry.h>
+#include <Errors.h>
+#include "Exceptions.h"
+#include "CAppleEvent.h"
+#include "CProperty.h"
+
+	// The Mac-59 suite: codes as in Scripting.r (mkaete.py)
+#define kM59Suite		'M59 '
+#define kM59Enter		'entr'		/* enter "2+3=": the Paste rules		*/
+#define kM59Press		'pres'		/* press {21, 31}: TI key codes		*/
+#define pM59Display		'M59d'		/* TEXT, read-only					*/
+#define pM59Pending		'M59q'		/* integer, read-only				*/
+#define pM59Busy		'M59b'		/* boolean, read-only				*/
+#define pM59FullSpeed	'M59f'		/* boolean							*/
+#define pM59Printer		'M59p'		/* boolean							*/
+#define pM59Paper		'M59t'		/* TEXT, read-only					*/
 
 extern OSType	gSignature;
 
@@ -41,6 +58,19 @@ TCL_DEFINE_CLASS_M1(CApp, x_CApp);
 void	CApp::ICApp()
 
 {
+		// The project builds the debugging TCL with "break on failure"
+		// on: every Fail() then calls Debugger(). Without MacsBug that is
+		// SysError 12, and the system ends the program - silently, with no
+		// alert (measured in cxmon 2026-12-09: Fail -> _Debugger ->
+		// _SysError D0=12). Any failing Apple Event ("name of window 9",
+		// an unknown property) killed Mac-59. Failures must reach TCL's
+		// handlers instead, which answer the event with an error code.
+
+	TCL_BREAK_ON_FAILURE(FALSE);
+	TCL_BREAK_ON_CATCH(FALSE);
+	TCL_BREAK_ON_ASSERT(FALSE);
+	TCL_ASK_ON_FAIL(FALSE);
+
 		// The values below are:
 		//
 		//	 extraMasters		- The number of additional master pointer blocks
@@ -121,6 +151,211 @@ void CApp::OpenDocument(SFReply *macSFReply)
 {
 	if (gTI59 == NULL) CreateDocument();
 	if (gTI59 != NULL) gTI59->QueueCard(macSFReply->fName, macSFReply->vRefNum);
+}
+
+
+/**** A P P L E   E V E N T S ****/
+
+/******************************************************************************
+ DoAppleEvent	{OVERRIDE}
+
+	The Mac-59 suite's two events. TCL's wildcard handler brings every
+	event here whose direct object is not an object specifier; the rest of
+	the vocabulary (get/set/count, windows, documents) is TCL's own and
+	goes on to x_CApp. Both events only queue keys: the answer is in the
+	display once 'busy' is false and 'pending keys' is 0.
+
+ ******************************************************************************/
+
+void CApp::DoAppleEvent(CAppleEvent *theEvent, AEDesc *result)
+{
+	AEDesc		d = {typeNull, NULL};
+	long		i, n;
+	short		code;
+	DescType	actualType;
+	AEKeyword	key;
+	Size		actualSize;
+
+	if (theEvent->GetEventClass() != kM59Suite) {
+		x_CApp::DoAppleEvent(theEvent, result);
+		return;
+	}
+	if (gTI59 == NULL) CreateDocument();
+	if (gTI59 == NULL) FailOSErr(errAEEventFailed);
+
+	switch (theEvent->GetEventID())
+	{
+		case kM59Enter:
+			theEvent->GetRequiredParamDesc(keyDirectObject, typeChar, &d);
+			theEvent->FailMoreRequiredParams();
+			HLock(d.dataHandle);
+			gTI59->TypeKeys(*d.dataHandle, GetHandleSize(d.dataHandle));
+			AEDisposeDesc(&d);
+			break;
+
+		case kM59Press:					/* one integer is coerced to a list of one */
+			theEvent->GetRequiredParamDesc(keyDirectObject, typeAEList, &d);
+			theEvent->FailMoreRequiredParams();
+			try_
+			{
+				FailOSErr(AECountItems(&d, &n));
+				for (i = 1; i <= n; i++) {		/* check them all before the first is queued */
+					FailOSErr(AEGetNthPtr(&d, i, typeShortInteger, &key, &actualType,
+								(Ptr) &code, sizeof(code), &actualSize));
+					if (code / 10 < 1 || code / 10 > 9 || code % 10 < 1 || code % 10 > 5)
+						FailOSErr(errAEWrongDataType);
+				}
+				for (i = 1; i <= n; i++) {
+					FailOSErr(AEGetNthPtr(&d, i, typeShortInteger, &key, &actualType,
+								(Ptr) &code, sizeof(code), &actualSize));
+					gTI59->PressCode(code);
+				}
+			}
+			catch_all_()
+			{
+				AEDisposeDesc(&d);
+				throw_same_();
+			}
+			end_try_
+			AEDisposeDesc(&d);
+			break;
+
+		default:
+			x_CApp::DoAppleEvent(theEvent, result);
+			break;
+	}
+}
+
+
+/******************************************************************************
+ AccessObject	{OVERRIDE}
+
+	A property is only an object once its container hands out a token for
+	it: CApplication does that for name, version, frontmost and the
+	clipboard, and anything else went on to the element path. Here the six
+	Mac-59 properties get their CProperty, typed as the 'aete' declares them.
+
+ ******************************************************************************/
+
+void CApp::AccessObject(DescType desiredClass, const AEDesc *containerToken,
+						DescType containerClass, DescType keyForm, const AEDesc *keyData,
+						AEDesc *theToken, long theRefcon)
+{
+	DescType	prop, type = 0;
+
+	if (desiredClass == cProperty) {
+		prop = GetProperty(keyData);
+		switch (prop)
+		{
+			case pM59Display:
+			case pM59Paper:		type = cChar;			break;
+			case pM59Pending:	type = cLongInteger;	break;
+			case pM59Busy:
+			case pM59FullSpeed:
+			case pM59Printer:	type = cBoolean;		break;
+		}
+		if (type != 0) {
+			(TCL_NEW(CProperty, (this, prop, type)))->MakeToken(theToken);
+			return;
+		}
+	}
+	x_CApp::AccessObject(desiredClass, containerToken, containerClass, keyForm, keyData,
+						theToken, theRefcon);
+}
+
+
+/******************************************************************************
+ DoPropertyGetDataEvent / DoPropertySetDataEvent	{OVERRIDE}
+
+	The calculator's state as properties of the application, so a script
+	says "display" and not "display of document 1": there is one TI-59.
+
+ ******************************************************************************/
+
+void CApp::DoPropertyGetDataEvent(DescType property, const AEDesc *requestedType,
+								AEDesc *data)
+{
+	char	buf[32];
+	long	n;
+	Boolean	b;
+	Handle	h;
+
+	switch (property)
+	{
+		case pM59Display:
+		case pM59Pending:
+		case pM59Busy:
+		case pM59FullSpeed:
+		case pM59Printer:
+		case pM59Paper:
+			if (gTI59 == NULL) FailOSErr(errAENoSuchObject);
+			break;
+		default:
+			x_CApp::DoPropertyGetDataEvent(property, requestedType, data);
+			return;
+	}
+	switch (property)
+	{
+		case pM59Display:
+			gTI59->GetDisplayText(buf);
+			for (n = 0; buf[n] != '\0'; n++) ;
+			FailOSErr(AECreateDesc(typeChar, buf, (Size) n, data));
+			break;
+		case pM59Pending:
+			n = gTI59->PendingKeys();
+			FailOSErr(AECreateDesc(typeLongInteger, &n, sizeof(n), data));
+			break;
+		case pM59Busy:
+			b = gTI59->Busy();
+			FailOSErr(AECreateDesc(typeBoolean, &b, sizeof(b), data));
+			break;
+		case pM59FullSpeed:
+			b = gTI59->GetFullSpeed();
+			FailOSErr(AECreateDesc(typeBoolean, &b, sizeof(b), data));
+			break;
+		case pM59Printer:
+			b = gTI59->GetPrinter();
+			FailOSErr(AECreateDesc(typeBoolean, &b, sizeof(b), data));
+			break;
+		case pM59Paper:
+			h = gTI59->GetPaperText();
+			if (h == NULL) FailOSErr(AECreateDesc(typeChar, buf, 0, data));
+			else {
+				HLock(h);
+				FailOSErr(AECreateDesc(typeChar, *h, GetHandleSize(h), data));
+				HUnlock(h);
+			}
+			break;
+	}
+}
+
+
+void CApp::DoPropertySetDataEvent(DescType property, const AEDesc *data)
+{
+	AEDesc	b = {typeNull, NULL};
+	Boolean	on;
+
+	switch (property)
+	{
+		case pM59FullSpeed:
+		case pM59Printer:
+			if (gTI59 == NULL) FailOSErr(errAENoSuchObject);
+			FailOSErr(AECoerceDesc(data, typeBoolean, &b));
+			on = (Boolean) (**(char **) b.dataHandle != 0);
+			AEDisposeDesc(&b);
+			if (property == pM59FullSpeed) gTI59->SetFullSpeed(on);
+			else gTI59->SetPrinterOn(on);
+			break;
+		case pM59Display:
+		case pM59Pending:
+		case pM59Busy:
+		case pM59Paper:
+			FailOSErr(errAENotModifiable);
+			break;
+		default:
+			x_CApp::DoPropertySetDataEvent(property, data);
+			break;
+	}
 }
 
 

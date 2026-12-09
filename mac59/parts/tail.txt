@@ -584,18 +584,34 @@ static Boolean IsDigit(char c) { return (Boolean) (c >= '0' && c <= '9'); }
 void CMain::PasteKeys()
 {
 	Handle	h = NewHandle(0);
-	long	off, len, i;
-	char	*s, c;
-	Boolean	operandNext = TRUE, neg, eneg;
-	short	code;
+	long	off, len;
 
 	if (h == NULL) return;
 	len = GetScrap(h, 'TEXT', &off);
 	if (len > 200) len = 200;
 	if (len <= 0) { DisposHandle(h); SysBeep(1); return; }
 	HLock(h);
-	s = *h;
-	i = 0;
+	TypeKeys(*h, len);
+	HUnlock(h);
+	DisposHandle(h);
+}
+
+
+/******************************************************************************
+ TypeKeys
+
+	The Paste rules for any text: Edit > Einsetzen and the Apple event
+	'M59 '/'entr' ("enter") both come here.
+
+ ******************************************************************************/
+
+void CMain::TypeKeys(const char *s, long len)
+{
+	long	i = 0;
+	char	c;
+	Boolean	operandNext = TRUE, neg, eneg;
+	short	code;
+
 	while (i < len) {
 		c = s[i];
 		if (operandNext && (IsDigit(c) || c == '.' || c == ',' ||
@@ -625,8 +641,61 @@ void CMain::PasteKeys()
 		}
 		i++;												/* spaces, line ends: skipped */
 	}
-	HUnlock(h);
-	DisposHandle(h);
+}
+
+
+/******************************************************************************
+ The calculator for Apple events (CApp, 2026-12-09)
+
+	PressCode takes a TI key code as the manual and every program listing
+	write it: row * 10 + column, rows 1-9, columns 1-5 (21 = 2nd, 91 = R/S).
+	Busy is what StepTap already asks before it holds a key: the ROM is not
+	in its keyboard loop. A script waits for Busy false and PendingKeys 0,
+	then reads the display.
+
+ ******************************************************************************/
+
+Boolean CMain::PressCode(short code)
+{
+	if (code / 10 < 1 || code / 10 > 9 || code % 10 < 1 || code % 10 > 5) return FALSE;
+	QueueKey(code);
+	return TRUE;
+}
+
+
+long CMain::PendingKeys()
+{
+	return (long) tapCount + (tapKey != 0 ? 1 : 0);
+}
+
+
+Boolean CMain::Busy()
+{
+	u16	pc;
+
+	if (!romOK || core == NULL) return FALSE;
+	pc = core->PC();
+	return (Boolean) (pc < kTI59ScanLoLo || pc > kTI59ScanLoHi);
+}
+
+
+void CMain::GetDisplayText(char *out)
+{
+	if (display != NULL) display->GetText(out);
+	else out[0] = '\0';
+}
+
+
+Handle CMain::GetPaperText()
+{
+	return (history != NULL) ? history->GetTextHandle() : NULL;
+}
+
+
+void CMain::SetFullSpeed(Boolean on)
+{
+	fullSpeed = on;
+	ShowInfo();
 }
 
 

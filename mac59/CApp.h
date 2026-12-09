@@ -18,6 +18,8 @@
 
 	TI-59 (2026-10-27): OpenDocument puts a card opened in the Finder into
 	the calculator; SetUpFileParameters sets the signature 'TI59'.
+	2026-12-09: the Mac-59 suite - enter, press, and the calculator's state
+	as properties of the application (Scripting.r holds the 'aete').
 
  ******************************************************************************/
 
@@ -40,6 +42,15 @@ public:
 	virtual	void	Exit(void);
 	virtual	void	SetUpFileParameters(void);
 	virtual	void	OpenDocument(SFReply *macSFReply);
+
+			// Apple events: the Mac-59 suite ('aete' 0, Scripting.r)
+	virtual	void	DoAppleEvent(CAppleEvent *anAppleEvent, AEDesc *result);
+	virtual	void	DoPropertyGetDataEvent(DescType property,
+						const AEDesc *requestedType, AEDesc *data);
+	virtual	void	DoPropertySetDataEvent(DescType property, const AEDesc *data);
+	virtual	void	AccessObject(DescType desiredClass, const AEDesc *containerToken,
+						DescType containerClass, DescType keyForm, const AEDesc *keyData,
+						AEDesc *theToken, long theRefcon);
 
 			// Remove this function if you do not have
 			// multiple document types

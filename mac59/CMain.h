@@ -26,7 +26,7 @@ class TI59Core;
 class CMain;
 
 #define cmdKeyBase	1000L		/* a key sends cmdKeyBase + its matrix code (row*10 + col) */
-#define kTapQueue	32
+#define kTapQueue	256		/* 32 until 2026-12-09: a pasted or scripted line of more than 32 keys beeped */
 #define cmdReadCard		514L	/* Rechner menu: Karte einlesen...			*/
 #define cmdBlankCard	515L	/* Rechner menu: Leere Karte einschieben...	*/
 #define cmdPrnPrint		516L	/* the printer's PRINT key					*/
@@ -137,6 +137,18 @@ public:
 	void	RunCpu(long *maxSleep);
 	void	QueueCard(ConstStr255Param name, short vRefNum);	// a card opened in the Finder
 	Boolean	SecondPending(void) { return secondPending; }	// 2nd pressed, the next key not yet
+
+		// Apple events (CApp::DoAppleEvent / DoPropertyGetDataEvent, 2026-12-09)
+	void	TypeKeys(const char *s, long len);	// the Paste rules: "-3,5E-2", "2+3*4="
+	Boolean	PressCode(short code);				// one key by its TI key code (row*10 + col)
+	long	PendingKeys(void);					// keys queued or still held down
+	Boolean	Busy(void);							// the ROM is not in its keyboard loop: running, listing
+	void	GetDisplayText(char *out);			// at least 25 bytes
+	Handle	GetPaperText(void);					// the printer strip's TEXT (not a copy)
+	Boolean	GetFullSpeed(void) { return fullSpeed; }
+	void	SetFullSpeed(Boolean on);
+	Boolean	GetPrinter(void) { return printer; }
+	void	SetPrinterOn(Boolean on) { if (on != printer) SetPrinter(on); }
 
 protected:
 
