@@ -5,6 +5,7 @@
    Rez -a into Project Resources.rsrc; MENU 1 goes into Visual Architect.rsrc, which holds VA's Apple menu. */
 
 #include "Types.r"
+#include "SysTypes.r"
 
 data 'ALRT' (500, "About", purgeable) {
 	$"0028 0028 0118 01E0 01F4 4444"		/* top 40, left 40, bottom 280, right 480, DITL 500, stages */
